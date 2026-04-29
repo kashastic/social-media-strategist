@@ -99,7 +99,34 @@ function cleanText(value, max = 500) {
 }
 
 function getMessageText(response) {
-  return response?.content?.find(part => part.type === 'text')?.text || response?.content?.[0]?.text || '';
+  const blocks = response?.content || [];
+  const joined = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+  return joined || blocks[0]?.text || '';
+}
+
+function parseWebResults(response) {
+  const blocks = response?.content || [];
+  const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+  const citations = [];
+  const seen = new Set();
+  const add = (url, title, snippet) => {
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    citations.push({ url, title: cleanText(title || url, 180), snippet: cleanText(snippet || '', 240) });
+  };
+  for (const block of blocks) {
+    if (block.type === 'text' && Array.isArray(block.citations)) {
+      for (const c of block.citations) {
+        if (c?.url) add(c.url, c.title, c.cited_text);
+      }
+    }
+    if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
+      for (const r of block.content) {
+        if (r?.type === 'web_search_result' && r.url) add(r.url, r.title, '');
+      }
+    }
+  }
+  return { text, citations };
 }
 
 function parseJsonObject(text, label) {
@@ -382,27 +409,31 @@ app.post('/api/generate', async (req, res) => {
     const { niche, platform, stage, goal, extra, inspirationCreators } = normalizeGenerateInput(req.body);
     const client = getClient();
 
-    // AGENT 1: Research (no web search - uses training knowledge)
-    emit('agent', { id: 1, status: 'running', log: `Analysing creators: ${inspirationCreators || 'general research'}...` });
-    await delay(800);
+    const webSearchTool = USE_MOCK_AI ? [] : [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }];
+
+    // AGENT 1: Research (live web search)
+    emit('agent', { id: 1, status: 'running', log: `Researching ${inspirationCreators || 'top creators'} on the open web...` });
     const r1 = await client.messages.create({
       model: AI_FAST_MODEL,
-      max_tokens: 300,
-      messages: [{ role: 'user', content: `In 3 bullet points, what are the signature content hooks and styles of: ${inspirationCreators || 'top ' + niche + ' creators'}? Be specific. No intro text.` }]
+      max_tokens: 3000,
+      tools: webSearchTool,
+      messages: [{ role: 'user', content: `Research the recent ${platform} content of: ${inspirationCreators || `top ${niche} creators`}. Search the web for specific recent posts, signature hooks, and stylistic patterns. Return 3 short, concrete bullets summarising their approach. No intro text.` }]
     });
-    const researchData = getMessageText(r1);
-    emit('agent', { id: 1, status: 'done', log: 'Creator patterns identified.' });
+    const research = parseWebResults(r1);
+    const researchData = research.text;
+    emit('agent', { id: 1, status: 'done', log: research.citations.length ? `Patterns identified · ${research.citations.length} sources` : 'Patterns identified' });
 
-    // AGENT 2: Trend Analyst
-    emit('agent', { id: 2, status: 'running', log: `Finding viral patterns in ${niche} on ${platform}...` });
-    await delay(500);
+    // AGENT 2: Trend Analyst (live web search)
+    emit('agent', { id: 2, status: 'running', log: `Searching for viral ${niche} trends on ${platform}...` });
     const r2 = await client.messages.create({
       model: AI_FAST_MODEL,
-      max_tokens: 250,
-      messages: [{ role: 'user', content: `List 3 viral content formats that work for ${niche} on ${platform} right now. One line each. No intro.` }]
+      max_tokens: 3000,
+      tools: webSearchTool,
+      messages: [{ role: 'user', content: `What viral content formats are working RIGHT NOW for ${niche} on ${platform}? Search the web for recent posts, trending topics, and what is currently breaking through. Return 3 specific format patterns. One line each. No intro.` }]
     });
-    const trendData = getMessageText(r2);
-    emit('agent', { id: 2, status: 'done', log: 'Viral trends mapped.' });
+    const trend = parseWebResults(r2);
+    const trendData = trend.text;
+    emit('agent', { id: 2, status: 'done', log: trend.citations.length ? `Trends mapped · ${trend.citations.length} sources` : 'Trends mapped' });
 
     // AGENT 3: Strategy Builder (main call - use sonnet, one prompt)
     emit('agent', { id: 3, status: 'running', log: 'Building your content strategy...' });
@@ -453,7 +484,13 @@ Include exactly 5 content ideas, 4 schedule rows, 4 metrics, and 4 tactical tips
     const normalizedEvaluation = normalizeEvaluation(evaluation);
     emit('agent', { id: 5, status: 'done', log: `Score: ${normalizedEvaluation.score}/100` });
 
-    emit('complete', { strategy, hooks, evaluation: normalizedEvaluation, input: { niche, platform, stage, goal, extra, inspirationCreators } });
+    emit('complete', {
+      strategy,
+      hooks,
+      evaluation: normalizedEvaluation,
+      sources: { research: research.citations, trends: trend.citations },
+      input: { niche, platform, stage, goal, extra, inspirationCreators }
+    });
 
   } catch (err) {
     emit('error', { message: err.message });
@@ -463,8 +500,12 @@ Include exactly 5 content ideas, 4 schedule rows, 4 metrics, and 4 tactical tips
 
 app.post('/api/pdf', async (req, res) => {
   try {
-    const { strategy = {}, evaluation = {}, input = {} } = req.body || {};
+    const { strategy = {}, evaluation = {}, input = {}, sources = {} } = req.body || {};
     const hooks = Array.isArray(req.body?.hooks) ? req.body.hooks : [];
+    const allSources = [
+      ...(Array.isArray(sources.research) ? sources.research : []).map(s => ({ ...s, agent: 'Research' })),
+      ...(Array.isArray(sources.trends) ? sources.trends : []).map(s => ({ ...s, agent: 'Trends' }))
+    ];
     const niche = cleanText(input.niche, 120) || 'Strategy';
     const platform = cleanText(input.platform, 80) || 'Platform';
     const stage = cleanText(input.stage, 80) || 'Stage';
@@ -552,6 +593,23 @@ app.post('/api/pdf', async (req, res) => {
       doc.fillColor('#111').fontSize(9).font('Helvetica').text(t,M+10,y+3,{width:CW-10});
       y+=26;
     });
+    if (allSources.length) {
+      doc.addPage({ margin: 0 });
+      addPdfTopRule(doc, W);
+      let sy = 30;
+      doc.fillColor('#e31c1c').fontSize(7).font('Helvetica-Bold').text('SOURCES', M, sy, { charSpace: 1.5 });
+      doc.rect(M, sy + 14, CW, 0.5).fill('#e0e0e0');
+      sy += 34;
+      allSources.forEach((s, i) => {
+        if (sy > H - 70) { doc.addPage({ margin: 0 }); addPdfTopRule(doc, W); sy = 30; }
+        doc.rect(M, sy, 2, 44).fill('#e31c1c');
+        doc.fillColor('#888').fontSize(7).font('Helvetica-Bold').text(`${s.agent.toUpperCase()}  ·  [${i + 1}]`, M + 10, sy + 1, { charSpace: 1 });
+        doc.fillColor('#111').fontSize(10).font('Helvetica-Bold').text(s.title || s.url, M + 10, sy + 12, { width: CW - 14 });
+        doc.fillColor('#666').fontSize(8).font('Helvetica').text(s.url, M + 10, sy + 30, { width: CW - 14, link: s.url, underline: true });
+        sy += 56;
+      });
+      addPdfFooter(doc, W, H);
+    }
     addStandardPlaybookPages(doc, { W, H, M, CW, niche, platform, goal });
     doc.end();
   } catch(err) {

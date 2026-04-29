@@ -270,6 +270,21 @@ textarea{resize:none;height:68px;line-height:1.5;}
 .tip-row:last-child{border-bottom:none;}
 .tarr{font-family:var(--fh);font-size:22px;color:var(--red);flex-shrink:0;line-height:1.05;}
 .ttxt{font-size:14px;color:var(--black);line-height:1.55;font-weight:700;}
+
+/* SOURCES */
+.sources-bar{background:#fff;border-bottom:1px solid var(--gray);padding:12px 22px;flex-shrink:0;display:none;}
+.sources-bar.show{display:block;}
+.src-toggle-btn{background:transparent;border:1px solid var(--gray2);color:#444;font-family:var(--fm);font-size:11px;font-weight:800;letter-spacing:.06em;padding:7px 12px;border-radius:4px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;}
+.src-toggle-btn:hover{border-color:var(--red);color:var(--red);}
+.src-chev{transition:transform .18s;display:inline-block;}
+.src-toggle-btn[aria-expanded="true"] .src-chev{transform:rotate(180deg);}
+.src-list{display:none;margin-top:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;}
+.src-list.open{display:grid;}
+.src-item{background:var(--off);border-left:3px solid var(--red);padding:9px 11px;border-radius:3px;min-width:0;}
+.src-item-agent{font-family:var(--fm);font-size:9px;color:var(--red);font-weight:800;letter-spacing:.06em;margin-bottom:4px;}
+.src-item-title{font-size:12px;font-weight:800;color:var(--black);line-height:1.3;margin-bottom:5px;}
+.src-item-url{font-family:var(--fm);font-size:10px;color:#666;text-decoration:none;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.src-item-url:hover{color:var(--red);text-decoration:underline;}
 </style>
 </head>
 <body>
@@ -503,6 +518,13 @@ textarea{resize:none;height:68px;line-height:1.5;}
         <p id="rsum"></p>
         <div class="summary-pos" id="rpos"></div>
       </div>
+      <div class="sources-bar" id="rsources">
+        <button class="src-toggle-btn" id="srcToggle" aria-expanded="false" onclick="toggleSources()">
+          <span><span id="src-count">0</span> SOURCES</span>
+          <span class="src-chev">▾</span>
+        </button>
+        <div class="src-list" id="src-list"></div>
+      </div>
       <div class="result-grid">
         <div class="rg-panel"><div class="panel-label">5 Content Ideas</div><div id="rideas"></div></div>
         <div class="rg-panel"><div class="panel-label">Viral Hooks</div><div id="rhooks"></div></div>
@@ -672,7 +694,40 @@ function render({strategy,hooks,evaluation}){
     row.appendChild(textEl('span','ttxt',t));
     tp.appendChild(row);
   });
+  renderSources(RESULT?.sources);
   setState('result');
+}
+
+function renderSources(sources){
+  const bar=document.getElementById('rsources');
+  const list=document.getElementById('src-list');
+  const all=[
+    ...((sources&&sources.research)||[]).map(s=>({...s,agent:'RESEARCH'})),
+    ...((sources&&sources.trends)||[]).map(s=>({...s,agent:'TRENDS'}))
+  ];
+  if(!all.length){bar.classList.remove('show');return;}
+  bar.classList.add('show');
+  document.getElementById('src-count').textContent=all.length;
+  clearNode(list);list.classList.remove('open');
+  document.getElementById('srcToggle').setAttribute('aria-expanded','false');
+  all.forEach(s=>{
+    const item=textEl('div','src-item');
+    item.appendChild(textEl('div','src-item-agent',s.agent));
+    item.appendChild(textEl('div','src-item-title',s.title||s.url));
+    const a=document.createElement('a');
+    a.className='src-item-url';
+    a.href=s.url;a.target='_blank';a.rel='noopener noreferrer';
+    a.textContent=s.url;a.title=s.url;
+    item.appendChild(a);
+    list.appendChild(item);
+  });
+}
+
+function toggleSources(){
+  const list=document.getElementById('src-list');
+  const btn=document.getElementById('srcToggle');
+  const open=list.classList.toggle('open');
+  btn.setAttribute('aria-expanded',open?'true':'false');
 }
 
 document.getElementById('pbtn').onclick=async function(){
