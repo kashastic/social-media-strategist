@@ -12,6 +12,19 @@ const AI_FAST_MODEL = process.env.ANTHROPIC_FAST_MODEL || 'claude-haiku-4-5-2025
 const AI_STRATEGY_MODEL = process.env.ANTHROPIC_STRATEGY_MODEL || 'claude-sonnet-4-20250514';
 const USE_MOCK_AI = process.env.MOCK_AI === '1';
 
+const PDF_THEMES = {
+  ocean:    { accent: '#2563EB', accentDim: '#EFF6FF', coverBg: '#0A1628' },
+  claude:   { accent: '#CF7452', accentDim: '#FAF0EB', coverBg: '#1A0E09' },
+  sunset:   { accent: '#EA580C', accentDim: '#FFF7ED', coverBg: '#1C0800' },
+  seaside:  { accent: '#0891B2', accentDim: '#ECFEFF', coverBg: '#071828' },
+  lavender: { accent: '#7C3AED', accentDim: '#F5F3FF', coverBg: '#0D0A1E' },
+  forest:   { accent: '#16A34A', accentDim: '#F0FDF4', coverBg: '#061410' },
+  firework: { accent: '#DC2626', accentDim: '#FFF1F2', coverBg: '#1A0606' },
+};
+function getTheme(key) { return PDF_THEMES[key] || PDF_THEMES.ocean; }
+
+console.log(USE_MOCK_AI,"check if mocking",process.env.MOCK_AI )
+
 function getClient() {
   if (USE_MOCK_AI) return createMockClient();
   const key = process.env.ANTHROPIC_API_KEY;
@@ -200,42 +213,45 @@ function normalizeEvaluation(evaluation = {}) {
   };
 }
 
-function addPdfTopRule(doc, width) {
-  doc.rect(0, 0, width, 4).fill('#e31c1c');
+function addPdfTopRule(doc, W, accent) {
+  doc.rect(0, 0, W, 4).fill(accent);
 }
 
-function addPdfFooter(doc, width, height) {
-  doc.fillColor('#aaa').fontSize(7).font('Helvetica').text('STRATAGIST  ·  Powered by Claude AI', width / 2, height - 20, { align: 'center' });
+function addPdfFooter(doc, W, H) {
+  doc.rect(0, H - 32, W, 0.5).fill('#E8E8E8');
+  doc.fillColor('#AAAAAA').fontSize(7).font('Helvetica').text('STRATAGIST  ·  Powered by Claude AI', W / 2, H - 20, { align: 'center' });
 }
 
-function addStandardPlaybookPages(doc, { W, H, M, CW, niche, platform, goal }) {
+function addStandardPlaybookPages(doc, { W, H, M, CW, niche, platform, goal }, tc) {
   let y = 30;
   const page = title => {
     doc.addPage({ margin: 0 });
-    addPdfTopRule(doc, W);
+    addPdfTopRule(doc, W, tc.accent);
     y = 30;
-    doc.fillColor('#e31c1c').fontSize(7).font('Helvetica-Bold').text(title, M, y, { charSpace: 1.5 });
-    doc.rect(M, y + 14, CW, 0.5).fill('#e0e0e0');
+    doc.fillColor(tc.accent).fontSize(7).font('Helvetica-Bold').text(title, M, y, { charSpace: 1.5 });
+    doc.rect(M, y + 14, CW, 0.5).fill('#E0E0E0');
     y += 34;
   };
   const heading = text => {
     if (y > H - 115) page('CONTINUED');
-    doc.fillColor('#111').fontSize(12).font('Helvetica-Bold').text(text, M, y);
-    y += 17;
+    doc.fillColor('#111111').fontSize(12).font('Helvetica-Bold').text(text, M, y);
+    y += 20;
   };
   const bullet = text => {
     if (y > H - 55) page('CONTINUED');
-    doc.rect(M, y + 4, 2, 14).fill('#e31c1c');
-    doc.fillColor('#222').fontSize(9).font('Helvetica').text(text, M + 10, y + 1, { width: CW - 10, lineGap: 2 });
-    y += Math.max(24, doc.heightOfString(text, { width: CW - 10 }) + 11);
+    doc.fontSize(9).font('Helvetica');
+    const bH = Math.max(24, doc.heightOfString(text, { width: CW - 18, lineGap: 2 }) + 10);
+    doc.rect(M, y + 4, 3, bH - 8).fill(tc.accent);
+    doc.fillColor('#334155').fontSize(9).font('Helvetica').text(text, M + 14, y + 3, { width: CW - 18, lineGap: 2 });
+    y += bH + 4;
   };
   const formula = (label, text) => {
     if (y > H - 80) page('CONTINUED');
-    doc.rect(M, y, CW, 46).fill('#f8f8f8');
-    doc.rect(M, y, 2, 46).fill('#e31c1c');
-    doc.fillColor('#e31c1c').fontSize(8).font('Helvetica-Bold').text(label, M + 10, y + 9);
-    doc.fillColor('#111').fontSize(9).font('Helvetica').text(text, M + 10, y + 23, { width: CW - 20 });
-    y += 54;
+    doc.rect(M, y, CW, 52).fill(tc.accentDim);
+    doc.rect(M, y, 3, 52).fill(tc.accent);
+    doc.fillColor(tc.accent).fontSize(8).font('Helvetica-Bold').text(label, M + 14, y + 10);
+    doc.fillColor('#0F172A').fontSize(9).font('Helvetica').text(text, M + 14, y + 26, { width: CW - 22, lineGap: 2 });
+    y += 60;
   };
 
   page('EVERGREEN CREATOR PLAYBOOK');
@@ -500,8 +516,9 @@ Include exactly 5 content ideas, 4 schedule rows, 4 metrics, and 4 tactical tips
 
 app.post('/api/pdf', async (req, res) => {
   try {
-    const { strategy = {}, evaluation = {}, input = {}, sources = {} } = req.body || {};
+    const { strategy = {}, evaluation = {}, input = {}, sources = {}, theme: themeKey = 'ocean' } = req.body || {};
     const hooks = Array.isArray(req.body?.hooks) ? req.body.hooks : [];
+    const tc = getTheme(themeKey);
     const allSources = [
       ...(Array.isArray(sources.research) ? sources.research : []).map(s => ({ ...s, agent: 'Research' })),
       ...(Array.isArray(sources.trends) ? sources.trends : []).map(s => ({ ...s, agent: 'Trends' }))
@@ -515,105 +532,171 @@ app.post('/api/pdf', async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="strategy-${filenameSlug(niche)}.pdf"`);
     doc.pipe(res);
-    const W = doc.page.width, H = doc.page.height, M = 50, CW = W - M*2;
+    const W = doc.page.width, H = doc.page.height, M = 50, CW = W - M * 2;
 
-    // Cover
-    doc.rect(0,0,W,H).fill('#05050f');
-    doc.rect(0,0,W,4).fill('#e31c1c');
-    doc.rect(M,80,3,100).fill('#e31c1c');
-    doc.fillColor('#e31c1c').fontSize(8).font('Helvetica-Bold').text('SOCIAL MEDIA',M+14,85,{charSpace:2});
-    doc.fillColor('#ffffff').fontSize(34).text('STRATEGY PLAN',M+14,100);
-    doc.fillColor('#888').fontSize(11).font('Helvetica').text(`${niche.toUpperCase()}  ·  ${platform.toUpperCase()}`,M+14,148);
+    const topRule = () => doc.rect(0, 0, W, 4).fill(tc.accent);
+    const secHead = (title, y) => {
+      doc.fillColor(tc.accent).fontSize(7).font('Helvetica-Bold').text(title, M, y, { charSpace: 1.5 });
+      doc.rect(M, y + 14, CW, 0.5).fill('#E0E0E0');
+      return y + 28;
+    };
 
-    const prows=[['Niche',niche],['Platform',platform],['Stage',stage],['Goal',goal],...(inspirationCreators?[['Inspired by',inspirationCreators]]:[])];
-    doc.rect(M,180,CW,0.3).fill('#333');
-    prows.forEach(([k,v],i)=>{
-      doc.fillColor('#666').fontSize(9).font('Helvetica').text(k+':',M+8,196+i*20,{continued:true,width:80});
-      doc.fillColor('#ddd').text(v,{lineBreak:false});
+    // ── Cover ──────────────────────────────────────────────────────────────
+    doc.rect(0, 0, W, H).fill(tc.coverBg);
+    topRule();
+    doc.rect(M, 78, 3, 90).fill(tc.accent);
+    doc.fillColor(tc.accent).fontSize(8).font('Helvetica-Bold').text('SOCIAL MEDIA STRATEGY', M + 14, 84, { charSpace: 2 });
+    doc.fillColor('#FFFFFF').fontSize(34).font('Helvetica-Bold').text('STRATEGY PLAN', M + 14, 102);
+    doc.fillColor('#888888').fontSize(11).font('Helvetica').text(`${niche.toUpperCase()}  ·  ${platform.toUpperCase()}`, M + 14, 150);
+
+    doc.rect(M, 174, CW, 0.5).fill('#333333');
+    const prows = [['Niche', niche], ['Platform', platform], ['Stage', stage], ['Goal', goal], ...(inspirationCreators ? [['Inspired by', inspirationCreators]] : [])];
+    prows.forEach(([k, v], i) => {
+      doc.fillColor('#666666').fontSize(8).font('Helvetica').text(k.toUpperCase(), M + 8, 190 + i * 22);
+      doc.fillColor('#DDDDDD').fontSize(9).font('Helvetica').text(v, M + 92, 190 + i * 22, { width: CW - 94 });
     });
 
-    doc.rect(M,H-160,CW,0.3).fill('#333');
-    doc.fillColor('#e31c1c').fontSize(48).font('Helvetica-Bold').text(`${evaluation.score}`,M,H-148);
-    doc.fillColor('#888').fontSize(14).font('Helvetica').text('/100  '+evaluation.grade,M+68,H-132);
-    doc.fillColor('#aaa').fontSize(11).text(evaluation.verdict||'',M,H-108,{maxWidth:CW});
-    doc.fillColor('#444').fontSize(8).text(`Generated ${new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'})}  ·  STRATAGIST  ·  Powered by Claude AI`,W/2,H-30,{align:'center'});
+    const strengths = Array.isArray(evaluation.strengths) ? evaluation.strengths : [];
+    if (strengths.length) {
+      const strY = 330;
+      doc.fillColor('#444444').fontSize(7).font('Helvetica-Bold').text('STRENGTHS', M, strY, { charSpace: 1.5 });
+      doc.rect(M, strY + 13, CW, 0.3).fill('#2A2A2A');
+      strengths.slice(0, 3).forEach((s, i) => {
+        doc.rect(M, strY + 24 + i * 24, 3, 13).fill(tc.accent);
+        doc.fillColor('#BBBBBB').fontSize(9).font('Helvetica').text(s, M + 12, strY + 24 + i * 24, { width: CW - 14 });
+      });
+    }
 
-    // Page 2
-    doc.addPage({margin:0});
-    doc.rect(0,0,W,4).fill('#e31c1c');
-    let y=30;
-    const sec=(t)=>{doc.rect(M,y,CW,0.5).fill('#e0e0e0');doc.fillColor('#e31c1c').fontSize(7).font('Helvetica-Bold').text(t,M,y+8,{charSpace:1.5});y+=24;};
+    const bY = H - 200;
+    doc.rect(M, bY, CW, 0.5).fill('#333333');
+    doc.fillColor(tc.accent).fontSize(56).font('Helvetica-Bold').text(`${evaluation.score || 0}`, M, bY + 14);
+    doc.fillColor('#888888').fontSize(14).font('Helvetica').text('/100', M + 94, bY + 30);
+    doc.fillColor('#AAAAAA').fontSize(22).font('Helvetica-Bold').text(evaluation.grade || '', M + 94, bY + 50);
+    doc.rect(M, bY + 84, CW, 0.5).fill('#2A2A2A');
+    doc.fillColor('#AAAAAA').fontSize(10).font('Helvetica').text(evaluation.verdict || '', M, bY + 94, { width: CW, lineGap: 2 });
+    doc.fillColor('#555555').fontSize(8).font('Helvetica').text(
+      `Generated ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}  ·  STRATAGIST  ·  Powered by Claude AI`,
+      W / 2, H - 24, { align: 'center' }
+    );
 
-    sec('STRATEGIC POSITIONING');
-    doc.rect(M,y,2,38).fill('#e31c1c');
-    doc.fillColor('#111').fontSize(10).font('Helvetica').text(strategy.summary||'',M+10,y+6,{width:CW-14,lineGap:3});
-    y+=50;
-    doc.fillColor('#e31c1c').fontSize(8).font('Helvetica-Bold').text('→ '+(strategy.positioning||''),M,y);
-    y+=22;
+    // ── Page 2: Positioning + Ideas ────────────────────────────────────────
+    doc.addPage({ margin: 0 });
+    topRule();
+    let y = 30;
+    y = secHead('STRATEGIC POSITIONING', y);
 
-    sec('5 CONTENT IDEAS');
-    (strategy.ideas||[]).forEach((idea,i)=>{
-      if(y>H-120){doc.addPage({margin:0});doc.rect(0,0,W,4).fill('#e31c1c');y=30;}
-      const bh=88;
-      doc.rect(M,y,CW,bh).fill(i%2===0?'#f8f8f8':'#fff');
-      doc.rect(M,y,2,bh).fill('#e31c1c');
-      doc.fillColor('#e31c1c').fontSize(7).font('Helvetica-Bold').text(`IDEA ${idea.num}  ·  ${idea.format||''}`,M+10,y+10,{charSpace:1});
-      doc.fillColor('#000').fontSize(11).font('Helvetica-Bold').text(idea.title||'',M+10,y+24);
-      doc.fillColor('#e31c1c').fontSize(8).font('Helvetica').text(`"${idea.hook||''}"`,M+10,y+40,{width:CW-20});
-      doc.fillColor('#666').fontSize(8).text(idea.why||'',M+10,y+56,{width:CW-20});
-      y+=bh+8;
+    const summaryText = strategy.summary || '';
+    doc.fontSize(10).font('Helvetica');
+    const sumH = Math.max(46, doc.heightOfString(summaryText, { width: CW - 22, lineGap: 3 }) + 22);
+    doc.rect(M, y, CW, sumH).fill('#F8F9FA');
+    doc.rect(M, y, 3, sumH).fill(tc.accent);
+    doc.fillColor('#1E293B').fontSize(10).font('Helvetica').text(summaryText, M + 14, y + 11, { width: CW - 22, lineGap: 3 });
+    y += sumH + 8;
+
+    if (strategy.positioning) {
+      const posText = '→  ' + strategy.positioning;
+      doc.fontSize(9).font('Helvetica-Bold');
+      const posH = doc.heightOfString(posText, { width: CW });
+      doc.fillColor(tc.accent).fontSize(9).font('Helvetica-Bold').text(posText, M, y, { width: CW });
+      y += posH + 18;
+    }
+
+    y = secHead('5 CONTENT IDEAS', y);
+    (strategy.ideas || []).forEach((idea, i) => {
+      if (y > H - 130) { doc.addPage({ margin: 0 }); topRule(); y = 30; y = secHead('CONTENT IDEAS (CONTINUED)', y); }
+      const hookT = `"${idea.hook || ''}"`;
+      const whyT = idea.why || '';
+      doc.fontSize(9).font('Helvetica');
+      const hookH = doc.heightOfString(hookT, { width: CW - 22, lineGap: 2 });
+      doc.fontSize(8).font('Helvetica');
+      const whyH = doc.heightOfString(whyT, { width: CW - 22, lineGap: 2 });
+      const bh = Math.max(92, hookH + whyH + 58);
+
+      doc.rect(M, y, CW, bh).fill(i % 2 === 0 ? tc.accentDim : '#FFFFFF');
+      doc.rect(M, y, 3, bh).fill(tc.accent);
+
+      const diff = (idea.difficulty || '').toUpperCase();
+      const diffColor = diff === 'EASY' ? '#16A34A' : diff === 'HARD' ? '#DC2626' : '#D97706';
+      const tagW = 38;
+      doc.rect(M + CW - tagW - 6, y + 8, tagW, 14).fill(diffColor);
+      doc.fillColor('#FFFFFF').fontSize(6).font('Helvetica-Bold').text(diff.slice(0, 6), M + CW - tagW - 6, y + 13, { width: tagW, align: 'center' });
+
+      doc.fillColor(tc.accent).fontSize(7).font('Helvetica-Bold').text(`IDEA ${idea.num || i + 1}  ·  ${idea.format || ''}`, M + 14, y + 10, { charSpace: 1 });
+      doc.fillColor('#0F172A').fontSize(11).font('Helvetica-Bold').text(idea.title || '', M + 14, y + 25, { width: CW - tagW - 26 });
+      doc.fillColor(tc.accent).fontSize(9).font('Helvetica').text(hookT, M + 14, y + 42, { width: CW - 22, lineGap: 2 });
+      doc.fillColor('#64748B').fontSize(8).font('Helvetica').text(whyT, M + 14, y + 44 + hookH, { width: CW - 22, lineGap: 2 });
+      y += bh + 8;
     });
 
-    doc.addPage({margin:0});doc.rect(0,0,W,4).fill('#e31c1c');y=30;
-    sec('VIRAL HOOKS');
-    (hooks||[]).forEach(h=>{
-      if(y>H-100){doc.addPage({margin:0});doc.rect(0,0,W,4).fill('#e31c1c');y=30;}
-      const bh=78;
-      doc.rect(M,y,CW,bh).fill('#f8f8f8');
-      doc.rect(M,y,2,bh).fill('#e31c1c');
-      doc.fillColor('#000').fontSize(12).font('Helvetica-Bold').text(`"${h.text||''}"`,M+10,y+12,{width:CW-20});
-      doc.fillColor('#888').fontSize(7).font('Helvetica').text(`${h.type||''}  ·  ${h.inspired_by||''}`,M+10,y+46);
-      doc.fillColor('#555').fontSize(8).text(h.why||'',M+10,y+58,{width:CW-20});
-      y+=bh+8;
+    // ── Page 3: Viral Hooks ────────────────────────────────────────────────
+    doc.addPage({ margin: 0 }); topRule(); y = 30;
+    y = secHead('VIRAL HOOKS', y);
+    (hooks || []).forEach(h => {
+      if (y > H - 110) { doc.addPage({ margin: 0 }); topRule(); y = 30; y = secHead('VIRAL HOOKS (CONTINUED)', y); }
+      const hookT = `"${h.text || ''}"`;
+      doc.fontSize(12).font('Helvetica-Bold');
+      const hookH = doc.heightOfString(hookT, { width: CW - 22 });
+      doc.fontSize(8).font('Helvetica');
+      const whyH = doc.heightOfString(h.why || '', { width: CW - 22, lineGap: 2 });
+      const bh = Math.max(88, hookH + whyH + 46);
+
+      doc.rect(M, y, CW, bh).fill(tc.accentDim);
+      doc.rect(M, y, 3, bh).fill(tc.accent);
+      doc.fillColor('#0F172A').fontSize(12).font('Helvetica-Bold').text(hookT, M + 14, y + 14, { width: CW - 22 });
+      const typeLabel = [h.type, h.inspired_by].filter(Boolean).join('  ·  ').toUpperCase();
+      doc.fillColor(tc.accent).fontSize(7).font('Helvetica-Bold').text(typeLabel, M + 14, y + 16 + hookH, { charSpace: 0.8 });
+      doc.fillColor('#64748B').fontSize(8).font('Helvetica').text(h.why || '', M + 14, y + 28 + hookH, { width: CW - 22, lineGap: 2 });
+      y += bh + 8;
     });
 
-    doc.addPage({margin:0});doc.rect(0,0,W,4).fill('#e31c1c');y=30;
-    sec('SCHEDULE');
-    (strategy.schedule||[]).forEach((r,i)=>{
-      doc.rect(M,y,CW,30).fill(i%2===0?'#f8f8f8':'#fff');
-      doc.fillColor('#e31c1c').fontSize(10).font('Helvetica-Bold').text(r.day||'',M+10,y+10);
-      doc.fillColor('#aaa').fontSize(8).font('Helvetica').text(r.time||'',M+90,y+10);
-      doc.fillColor('#333').fontSize(9).text(r.content||'',M+150,y+10);
-      y+=31;
+    // ── Page 4: Schedule + Tips ────────────────────────────────────────────
+    doc.addPage({ margin: 0 }); topRule(); y = 30;
+    y = secHead('WEEKLY SCHEDULE', y);
+    (strategy.schedule || []).forEach((r, i) => {
+      const rh = 36;
+      doc.rect(M, y, CW, rh).fill(i % 2 === 0 ? tc.accentDim : '#FFFFFF');
+      doc.rect(M, y, 3, rh).fill(i % 2 === 0 ? tc.accent : '#E2E8F0');
+      doc.fillColor(tc.accent).fontSize(10).font('Helvetica-Bold').text(r.day || '', M + 14, y + 12);
+      doc.fillColor('#94A3B8').fontSize(8).font('Helvetica').text(r.time || '', M + 104, y + 13);
+      doc.fillColor('#334155').fontSize(9).font('Helvetica').text(r.content || '', M + 160, y + 12, { width: CW - 165 });
+      y += rh + 2;
     });
-    y+=16;sec('TIPS');
-    (strategy.tips||[]).forEach(t=>{
-      if(y>H-50){doc.addPage({margin:0});y=30;}
-      doc.rect(M,y,2,16).fill('#e31c1c');
-      doc.fillColor('#111').fontSize(9).font('Helvetica').text(t,M+10,y+3,{width:CW-10});
-      y+=26;
+
+    y += 20;
+    y = secHead('TACTICAL TIPS', y);
+    (strategy.tips || []).forEach(t => {
+      if (y > H - 60) { doc.addPage({ margin: 0 }); topRule(); y = 30; }
+      doc.fontSize(9).font('Helvetica');
+      const tipH = Math.max(26, doc.heightOfString(t, { width: CW - 18, lineGap: 2 }) + 10);
+      doc.rect(M, y, 3, tipH).fill(tc.accent);
+      doc.fillColor('#0F172A').fontSize(9).font('Helvetica').text(t, M + 14, y + (tipH - 10) / 2, { width: CW - 18, lineGap: 2 });
+      y += tipH + 6;
     });
+
+    // ── Sources ────────────────────────────────────────────────────────────
     if (allSources.length) {
-      doc.addPage({ margin: 0 });
-      addPdfTopRule(doc, W);
+      doc.addPage({ margin: 0 }); topRule();
       let sy = 30;
-      doc.fillColor('#e31c1c').fontSize(7).font('Helvetica-Bold').text('SOURCES', M, sy, { charSpace: 1.5 });
-      doc.rect(M, sy + 14, CW, 0.5).fill('#e0e0e0');
-      sy += 34;
+      sy = secHead('SOURCES', sy);
       allSources.forEach((s, i) => {
-        if (sy > H - 70) { doc.addPage({ margin: 0 }); addPdfTopRule(doc, W); sy = 30; }
-        doc.rect(M, sy, 2, 44).fill('#e31c1c');
-        doc.fillColor('#888').fontSize(7).font('Helvetica-Bold').text(`${s.agent.toUpperCase()}  ·  [${i + 1}]`, M + 10, sy + 1, { charSpace: 1 });
-        doc.fillColor('#111').fontSize(10).font('Helvetica-Bold').text(s.title || s.url, M + 10, sy + 12, { width: CW - 14 });
-        doc.fillColor('#666').fontSize(8).font('Helvetica').text(s.url, M + 10, sy + 30, { width: CW - 14, link: s.url, underline: true });
-        sy += 56;
+        if (sy > H - 80) { doc.addPage({ margin: 0 }); topRule(); sy = 30; sy = secHead('SOURCES (CONTINUED)', sy); }
+        doc.fontSize(10).font('Helvetica-Bold');
+        const titleH = doc.heightOfString(s.title || s.url, { width: CW - 22 });
+        const bh = titleH + 44;
+        doc.rect(M, sy, CW, bh).fill(i % 2 === 0 ? '#F8F9FA' : '#FFFFFF');
+        doc.rect(M, sy, 3, bh).fill(tc.accent);
+        doc.fillColor('#94A3B8').fontSize(7).font('Helvetica-Bold').text(`${(s.agent || '').toUpperCase()}  ·  [${i + 1}]`, M + 14, sy + 9, { charSpace: 1 });
+        doc.fillColor('#0F172A').fontSize(10).font('Helvetica-Bold').text(s.title || s.url, M + 14, sy + 21, { width: CW - 22 });
+        doc.fillColor(tc.accent).fontSize(8).font('Helvetica').text(s.url, M + 14, sy + 22 + titleH, { width: CW - 22, link: s.url, underline: true });
+        sy += bh + 8;
       });
       addPdfFooter(doc, W, H);
     }
-    addStandardPlaybookPages(doc, { W, H, M, CW, niche, platform, goal });
+
+    addStandardPlaybookPages(doc, { W, H, M, CW, niche, platform, goal }, tc);
     doc.end();
-  } catch(err) {
-    if(!res.headersSent) res.status(500).json({error:err.message});
+  } catch (err) {
+    if (!res.headersSent) res.status(500).json({ error: err.message });
   }
 });
 
